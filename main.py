@@ -42,9 +42,7 @@ def get_schedule():
     if not c:
         return {"status": "error", "message": "Ошибка входа в дневник"}
     try:
-        # Получаем расписание на сегодня (упрощенно)
         today = datetime.date.today()
-        # В ruobr_api метод может называться по-разному, пробуем достать уроки
         lessons = c.get_schedule(today) 
         
         formatted = []
@@ -63,15 +61,24 @@ def get_grades():
     c = get_client()
     if not c: return {"status": "error", "message": "Ошибка входа"}
     try:
-        # Тут логика получения оценок (зависит от версии библиотеки)
         marks = c.get_marks() 
-        # Превращаем в формат для нашего дизайна
         formatted = [{"subject": m.subject, "mark": m.value, "date": m.date} for m in marks]
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": str(e)}
 
-# --- ИНТЕРФЕЙС (С анимациями) ---
+@app.get("/api/homework")
+def get_homework():
+    c = get_client()
+    if not c: return {"status": "error", "message": "Ошибка входа"}
+    try:
+        hw = c.get_homework()
+        formatted = [{"subject": h.subject, "task": h.task} for h in hw]
+        return {"status": "ok", "data": formatted}
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+# --- ИНТЕРФЕЙС ---
 @app.get("/", response_class=HTMLResponse)
 def index():
     return """
@@ -87,11 +94,9 @@ def index():
             * { margin: 0; padding: 0; box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
             body { background: var(--bg); color: var(--text); padding-bottom: 80px; background-image: radial-gradient(circle at top, var(--accent-glow), transparent 60%); }
             
-            /* Анимация появления */
             @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
             .card { animation: slideUp 0.4s ease forwards; opacity: 0; }
 
-            /* Скелетон загрузки (Живой эффект) */
             @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
             .skeleton { background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; border-radius: 16px; height: 70px; margin-bottom: 12px; }
 
@@ -105,9 +110,8 @@ def index():
             .time { color: var(--accent); font-size: 0.85rem; font-weight: bold; }
             .mark { font-size: 1.5rem; font-weight: 800; }
             
-            /* Нижнее меню */
-            .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: space-around; padding: 15px 10px; border-top: 1px solid rgba(255,255,255,0.05); }
-            .nav-item { background: none; border: none; color: #64748b; font-weight: bold; font-size: 0.8rem; display: flex; flex-direction: column; align-items: center; gap: 4px; transition: 0.3s; }
+            .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: space-around; padding: 15px 10px; border-top: 1px solid rgba(255,255,255,0.05); z-index: 100; }
+            .nav-item { background: none; border: none; color: #64748b; font-weight: bold; font-size: 0.8rem; display: flex; flex-direction: column; align-items: center; gap: 4px; transition: 0.3s; cursor: pointer; }
             .nav-item.active { color: var(--accent); transform: translateY(-3px); }
         </style>
     </head>
@@ -120,11 +124,13 @@ def index():
         <main>
             <section id="schedule" class="content active"><div id="s-list"></div></section>
             <section id="grades" class="content"><div id="g-list"></div></section>
+            <section id="homework" class="content"><div id="h-list"></div></section>
         </main>
 
         <nav class="bottom-nav">
             <button class="nav-item active" onclick="switchTab('schedule', this)">📅 Уроки</button>
             <button class="nav-item" onclick="switchTab('grades', this)">💯 Оценки</button>
+            <button class="nav-item" onclick="switchTab('homework', this)">📚 ДЗ</button>
         </nav>
 
         <script>
@@ -137,43 +143,72 @@ def index():
                 btn.classList.add('active');
             }
 
-            // Показываем скелетоны при загрузке
-            document.getElementById('s-list').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
-            document.getElementById('g-list').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
-
-            // Загрузка расписания
-            fetch('/api/schedule').then(r=>r.json()).then(res => {
-                const box = document.getElementById('s-list');
-                if(res.status === 'ok' && res.data.length > 0) {
-                    box.innerHTML = res.data.map(item => `
-                        <div class="card">
-                            <div>
-                                <div class="time">${item.time}</div>
-                                <div class="subject">${item.subject}</div>
+            // --- ФУНКЦИИ ЗАГРУЗКИ ---
+            function loadSchedule() {
+                fetch('/api/schedule').then(r=>r.json()).then(res => {
+                    const box = document.getElementById('s-list');
+                    if(res.status === 'ok' && res.data.length > 0) {
+                        box.innerHTML = res.data.map(item => `
+                            <div class="card">
+                                <div><div class="time">${item.time}</div><div class="subject">${item.subject}</div></div>
+                                <div style="color:#94a3b8">${item.room}</div>
                             </div>
-                            <div style="color:#94a3b8">${item.room}</div>
-                        </div>
-                    `).join('');
-                } else {
-                    box.innerHTML = `<div class="card">Ошибка: ${res.message || 'Нет уроков'}</div>`;
-                }
-            });
+                        `).join('');
+                    } else { box.innerHTML = `<div class="card">Нет уроков</div>`; }
+                });
+            }
 
-            // Загрузка оценок
-            fetch('/api/grades').then(r=>r.json()).then(res => {
-                const box = document.getElementById('g-list');
-                if(res.status === 'ok' && res.data.length > 0) {
-                    box.innerHTML = res.data.map(item => `
-                        <div class="card">
-                            <div>
-                                <div class="subject">${item.subject}</div>
-                                <div style="color:#94a3b8; font-size:0.8rem">${item.date}</div>
+            function loadGrades() {
+                fetch('/api/grades').then(r=>r.json()).then(res => {
+                    const box = document.getElementById('g-list');
+                    if(res.status === 'ok' && res.data.length > 0) {
+                        box.innerHTML = res.data.map(item => `
+                            <div class="card">
+                                <div><div class="subject">${item.subject}</div><div style="color:#94a3b8; font-size:0.8rem">${item.date}</div></div>
+                                <div class="mark" style="color: ${item.mark >= 4 ? '#10b981' : '#ef4444'}">${item.mark}</div>
                             </div>
-                            <div class="mark" style="color: ${item.mark >= 4 ? '#10b981' : '#ef4444'}">${item.mark}</div>
-                        </div>
-                    `).join('');
-                } else {
-                    box.innerHTML = `<div class="card">Ошибка: ${res.message || 'Нет оценок'}</div>`;
+                        `).join('');
+                    } else { box.innerHTML = `<div class="card">Нет оценок</div>`; }
+                });
+            }
+
+            function loadHomework() {
+                fetch('/api/homework').then(r=>r.json()).then(res => {
+                    const box = document.getElementById('h-list');
+                    if(res.status === 'ok' && res.data.length > 0) {
+                        box.innerHTML = res.data.map(item => `
+                            <div class="card" style="flex-direction: column; align-items: flex-start;">
+                                <div class="time" style="margin-bottom: 5px;">${item.subject}</div>
+                                <div>${item.task}</div>
+                            </div>
+                        `).join('');
+                    } else { box.innerHTML = `<div class="card">Нет домашнего задания</div>`; }
+                });
+            }
+
+            // Показываем скелетоны
+            document.getElementById('s-list').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+            document.getElementById('g-list').innerHTML = '<div class="skeleton"></div>';
+            document.getElementById('h-list').innerHTML = '<div class="skeleton"></div>';
+
+            // Запускаем загрузку
+            loadSchedule();
+            loadGrades();
+            loadHomework();
+
+            // 1. АВТООБНОВЛЕНИЕ: каждые 5 минут (300000 мс)
+            setInterval(() => {
+                loadSchedule();
+                loadGrades();
+                loadHomework();
+            }, 300000);
+
+            // 2. ОБНОВЛЕНИЕ ПРИ ВОЗВРАТЕ
+            document.addEventListener("visibilitychange", () => {
+                if (document.visibilityState === "visible") {
+                    loadSchedule();
+                    loadGrades();
+                    loadHomework();
                 }
             });
         </script>
