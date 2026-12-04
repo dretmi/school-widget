@@ -18,14 +18,11 @@ client = None
 
 def get_client():
     global client
-    if client is None:
-        if Ruobr is None:
-            return None
+    if client is None and Ruobr:
         try:
             client = Ruobr(PHONE, PASSWORD)
         except Exception as e:
-            print(f"CRITICAL AUTH ERROR: {e}")
-            return None
+            print(f"Auth error: {e}")
     return client
 
 @app.get("/manifest.json")
@@ -41,16 +38,17 @@ def get_manifest():
 def get_schedule():
     c = get_client()
     if not c:
-        return {"status": "error", "message": "Не удалось создать клиент (ошибка авторизации)"}
+        return {"status": "error", "message": "Клиент не создан (библиотека не загружена или ошибка авторизации)"}
     try:
-        today = datetime.date.today()
-        lessons = c.get_schedule(today) 
+        today = datetime.date.today().strftime("%Y-%m-%d")
+        lessons = c.get_timetable(today, today)
         formatted = []
         for l in lessons:
             formatted.append({
-                "time": getattr(l, 'start_time', '08:00'),
-                "subject": getattr(l, 'subject', str(l)),
-                "room": getattr(l, 'room', '')
+                "time": f"{l.get('start_time', '08:00')} - {l.get('end_time', '08:40')}",
+                "subject": l.get('subject', 'Урок'),
+                "room": l.get('room', ''),
+                "task": l.get('task', '')  # Домашнее задание, если есть
             })
         return {"status": "ok", "data": formatted}
     except Exception as e:
@@ -59,10 +57,17 @@ def get_schedule():
 @app.get("/api/grades")
 def get_grades():
     c = get_client()
-    if not c: return {"status": "error", "message": "Не удалось создать клиент"}
+    if not c:
+        return {"status": "error", "message": "Клиент не создан"}
     try:
-        marks = c.get_marks() 
-        formatted = [{"subject": getattr(m, 'subject', '?'), "mark": getattr(m, 'value', '?'), "date": getattr(m, 'date', '')} for m in marks]
+        marks = c.get_control_marks()
+        formatted = []
+        for m in marks:
+            formatted.append({
+                "subject": m.get('subject', 'Предмет'),
+                "mark": str(m.get('mark', '?')),
+                "date": m.get('date', '')
+            })
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка оценок: {str(e)}"}
@@ -70,11 +75,20 @@ def get_grades():
 @app.get("/api/homework")
 def get_homework():
     c = get_client()
-    if not c: return {"status": "error", "message": "Не удалось создать клиент"}
+    if not c:
+        return {"status": "error", "message": "Клиент не создан"}
     try:
-        hw = c.get_homework()
-        formatted = [{"subject": getattr(h, 'subject', '?'), "task": getattr(h, 'task', '?')} for h in hw]
-        return {"status": "ok", "data": formatted}
+        today = datetime.date.today().strftime("%Y-%m-%d")
+        lessons = c.get_timetable(today, today)
+        hw_list = []
+        for l in lessons:
+            task = l.get('task', '')
+            if task:
+                hw_list.append({
+                    "subject": l.get('subject', 'Предмет'),
+                    "task": task
+                })
+        return {"status": "ok", "data": hw_list}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка ДЗ: {str(e)}"}
 
@@ -143,10 +157,9 @@ def index():
                 btn.classList.add('active');
             }
 
-            // Универсальная функция отображения ошибок
             function showError(box, res) {
                 box.innerHTML = `<div class="card" style="flex-direction: column; align-items: flex-start;">
-                    <div class="subject" style="color:#ef4444">Ошибка получения данных</div>
+                    <div class="subject" style="color:#ef4444">Ошибка</div>
                     <div class="error-text">${res.message || 'Неизвестная ошибка'}</div>
                 </div>`;
             }
