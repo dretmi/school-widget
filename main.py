@@ -4,7 +4,6 @@ import uvicorn
 import datetime
 import os
 
-# Пытаемся импортировать правильный класс Ruobr
 try:
     from ruobr_api import Ruobr
 except ImportError:
@@ -21,17 +20,14 @@ def get_client():
     global client
     if client is None:
         if Ruobr is None:
-            print("Ошибка: библиотека ruobr_api не установлена.")
             return None
         try:
-            # В новой версии библиотеки используется класс Ruobr и не нужен login()
             client = Ruobr(PHONE, PASSWORD)
         except Exception as e:
-            print(f"Ошибка авторизации: {e}")
+            print(f"CRITICAL AUTH ERROR: {e}")
             return None
     return client
 
-# --- МАНИФЕСТ ДЛЯ УСТАНОВКИ ---
 @app.get("/manifest.json")
 def get_manifest():
     return JSONResponse({
@@ -41,42 +37,21 @@ def get_manifest():
         "icons": [{"src": "https://cdn-icons-png.flaticon.com/512/3389/3389081.png", "sizes": "512x512", "type": "image/png"}]
     })
 
-# --- РЕАЛЬНЫЕ ДАННЫЕ (с защитой от падения) ---
 @app.get("/api/schedule")
 def get_schedule():
     c = get_client()
     if not c:
-        # Если библиотека недоступна, возвращаем тестовые данные
-        return {"status": "ok", "data": [
-            {"time": "08:00 - 08:40", "subject": "Математика (тест)", "room": "212"},
-            {"time": "08:50 - 09:30", "subject": "Русский язык (тест)", "room": "305"}
-        ]}
+        return {"status": "error", "message": "Не удалось создать клиент (ошибка авторизации)"}
     try:
         today = datetime.date.today()
-        # В новой версии метод может называться get_timetable
-        # Пробуем разные варианты
-        if hasattr(c, 'get_timetable'):
-            lessons = c.get_timetable(str(today), str(today))
-        elif hasattr(c, 'get_schedule'):
-            lessons = c.get_schedule(today)
-        else:
-            raise AttributeError("Метод получения расписания не найден")
-        
+        lessons = c.get_schedule(today) 
         formatted = []
         for l in lessons:
-            # Пытаемся извлечь данные из разных возможных форматов ответа
-            if isinstance(l, dict):
-                formatted.append({
-                    "time": l.get('time', '08:00'),
-                    "subject": l.get('subject', str(l)),
-                    "room": l.get('room', '')
-                })
-            else:
-                formatted.append({
-                    "time": getattr(l, 'start_time', '08:00'),
-                    "subject": getattr(l, 'subject', str(l)),
-                    "room": getattr(l, 'room', '')
-                })
+            formatted.append({
+                "time": getattr(l, 'start_time', '08:00'),
+                "subject": getattr(l, 'subject', str(l)),
+                "room": getattr(l, 'room', '')
+            })
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка расписания: {str(e)}"}
@@ -84,17 +59,10 @@ def get_schedule():
 @app.get("/api/grades")
 def get_grades():
     c = get_client()
-    if not c:
-        return {"status": "ok", "data": [
-            {"subject": "Математика (тест)", "mark": "5", "date": "Сегодня"},
-            {"subject": "Русский (тест)", "mark": "4", "date": "Вчера"}
-        ]}
+    if not c: return {"status": "error", "message": "Не удалось создать клиент"}
     try:
-        if hasattr(c, 'get_marks'):
-            marks = c.get_marks()
-        else:
-            raise AttributeError("Метод получения оценок не найден")
-        formatted = [{"subject": getattr(m, 'subject', 'Предмет'), "mark": getattr(m, 'value', '?'), "date": getattr(m, 'date', '')} for m in marks]
+        marks = c.get_marks() 
+        formatted = [{"subject": getattr(m, 'subject', '?'), "mark": getattr(m, 'value', '?'), "date": getattr(m, 'date', '')} for m in marks]
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка оценок: {str(e)}"}
@@ -102,22 +70,14 @@ def get_grades():
 @app.get("/api/homework")
 def get_homework():
     c = get_client()
-    if not c:
-        return {"status": "ok", "data": [
-            {"subject": "Математика (тест)", "task": "Параграф 12"},
-            {"subject": "Физика (тест)", "task": "Упражнение 5"}
-        ]}
+    if not c: return {"status": "error", "message": "Не удалось создать клиент"}
     try:
-        if hasattr(c, 'get_homework'):
-            hw = c.get_homework()
-        else:
-            raise AttributeError("Метод получения ДЗ не найден")
-        formatted = [{"subject": getattr(h, 'subject', 'Предмет'), "task": getattr(h, 'task', 'Задание')} for h in hw]
+        hw = c.get_homework()
+        formatted = [{"subject": getattr(h, 'subject', '?'), "task": getattr(h, 'task', '?')} for h in hw]
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка ДЗ: {str(e)}"}
 
-# --- ИНТЕРФЕЙС (без изменений) ---
 @app.get("/", response_class=HTMLResponse)
 def index():
     return """
@@ -148,6 +108,7 @@ def index():
             .subject { font-weight: 600; font-size: 1.05rem; }
             .time { color: var(--accent); font-size: 0.85rem; font-weight: bold; }
             .mark { font-size: 1.5rem; font-weight: 800; }
+            .error-text { color: #ef4444; font-size: 0.85rem; word-break: break-all; }
             
             .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(15, 23, 42, 0.9); backdrop-filter: blur(10px); display: flex; justify-content: space-around; padding: 15px 10px; border-top: 1px solid rgba(255,255,255,0.05); z-index: 100; }
             .nav-item { background: none; border: none; color: #64748b; font-weight: bold; font-size: 0.8rem; display: flex; flex-direction: column; align-items: center; gap: 4px; transition: 0.3s; cursor: pointer; }
@@ -182,6 +143,14 @@ def index():
                 btn.classList.add('active');
             }
 
+            // Универсальная функция отображения ошибок
+            function showError(box, res) {
+                box.innerHTML = `<div class="card" style="flex-direction: column; align-items: flex-start;">
+                    <div class="subject" style="color:#ef4444">Ошибка получения данных</div>
+                    <div class="error-text">${res.message || 'Неизвестная ошибка'}</div>
+                </div>`;
+            }
+
             function loadSchedule() {
                 fetch('/api/schedule').then(r=>r.json()).then(res => {
                     const box = document.getElementById('s-list');
@@ -192,7 +161,11 @@ def index():
                                 <div style="color:#94a3b8">${item.room}</div>
                             </div>
                         `).join('');
-                    } else { box.innerHTML = `<div class="card">Нет уроков</div>`; }
+                    } else if (res.status === 'ok') {
+                        box.innerHTML = `<div class="card">На сегодня уроков нет</div>`;
+                    } else {
+                        showError(box, res);
+                    }
                 });
             }
 
@@ -206,7 +179,11 @@ def index():
                                 <div class="mark" style="color: ${item.mark >= 4 ? '#10b981' : '#ef4444'}">${item.mark}</div>
                             </div>
                         `).join('');
-                    } else { box.innerHTML = `<div class="card">Нет оценок</div>`; }
+                    } else if (res.status === 'ok') {
+                        box.innerHTML = `<div class="card">Оценок пока нет</div>`;
+                    } else {
+                        showError(box, res);
+                    }
                 });
             }
 
@@ -220,31 +197,21 @@ def index():
                                 <div>${item.task}</div>
                             </div>
                         `).join('');
-                    } else { box.innerHTML = `<div class="card">Нет домашнего задания</div>`; }
+                    } else if (res.status === 'ok') {
+                        box.innerHTML = `<div class="card">ДЗ не задано</div>`;
+                    } else {
+                        showError(box, res);
+                    }
                 });
             }
 
-            document.getElementById('s-list').innerHTML = '<div class="skeleton"></div><div class="skeleton"></div>';
+            document.getElementById('s-list').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('g-list').innerHTML = '<div class="skeleton"></div>';
             document.getElementById('h-list').innerHTML = '<div class="skeleton"></div>';
 
             loadSchedule();
             loadGrades();
             loadHomework();
-
-            setInterval(() => {
-                loadSchedule();
-                loadGrades();
-                loadHomework();
-            }, 300000);
-
-            document.addEventListener("visibilitychange", () => {
-                if (document.visibilityState === "visible") {
-                    loadSchedule();
-                    loadGrades();
-                    loadHomework();
-                }
-            });
         </script>
     </body>
     </html>
