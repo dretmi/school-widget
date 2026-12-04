@@ -15,20 +15,17 @@ PHONE = os.getenv("SCHOOL_PHONE", "+79130795180")
 PASSWORD = os.getenv("SCHOOL_PASSWORD", "Cdm0608.")
 
 client = None
+AUTH_ERROR = None # Сюда запишем ошибку, если клиент не создастся
 
 def get_client():
-    global client
+    global client, AUTH_ERROR
     if client is None and Ruobr:
         try:
-            # Пробуем передать заголовки, чтобы выглядеть как мобильное приложение
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (Linux; Android 10; SM-G975F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.120 Mobile Safari/537.36',
-                'Accept': 'application/json, text/plain, */*',
-                'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
-            }
-            client = Ruobr(PHONE, PASSWORD, headers=headers)
+            # Убрали headers, чтобы библиотека не падала
+            client = Ruobr(PHONE, PASSWORD)
         except Exception as e:
-            print(f"Auth error: {e}")
+            AUTH_ERROR = str(e)
+            print(f"Auth error: {AUTH_ERROR}")
     return client
 
 @app.get("/manifest.json")
@@ -44,7 +41,7 @@ def get_manifest():
 def get_schedule():
     c = get_client()
     if not c:
-        return {"status": "error", "message": "Клиент не создан"}
+        return {"status": "error", "message": f"Ошибка создания клиента: {AUTH_ERROR}"}
     try:
         today = datetime.date.today().strftime("%Y-%m-%d")
         lessons = c.get_timetable(today, today)
@@ -63,9 +60,10 @@ def get_schedule():
 @app.get("/api/grades")
 def get_grades():
     c = get_client()
-    if not c: return {"status": "error", "message": "Клиент не создан"}
+    if not c: 
+        return {"status": "error", "message": f"Ошибка создания клиента: {AUTH_ERROR}"}
     try:
-        # Пробуем разные методы, которые могут быть в библиотеке
+        # В новых версиях методы могут отличаться, пробуем разные
         if hasattr(c, 'get_control_marks'):
             marks = c.get_control_marks()
         elif hasattr(c, 'get_marks'):
@@ -73,7 +71,13 @@ def get_grades():
         else:
             return {"status": "error", "message": "В библиотеке нет метода для получения оценок"}
         
-        formatted = [{"subject": getattr(m, 'subject', '?'), "mark": getattr(m, 'value', '?'), "date": getattr(m, 'date', '')} for m in marks]
+        # Некоторые версии возвращают словари, некоторые объекты
+        formatted = []
+        for m in marks:
+            if isinstance(m, dict):
+                formatted.append({"subject": m.get('subject', '?'), "mark": str(m.get('mark', '?')), "date": m.get('date', '')})
+            else:
+                formatted.append({"subject": getattr(m, 'subject', '?'), "mark": str(getattr(m, 'value', '?')), "date": getattr(m, 'date', '')})
         return {"status": "ok", "data": formatted}
     except Exception as e:
         return {"status": "error", "message": f"Ошибка оценок: {str(e)}"}
@@ -81,7 +85,8 @@ def get_grades():
 @app.get("/api/homework")
 def get_homework():
     c = get_client()
-    if not c: return {"status": "error", "message": "Клиент не создан"}
+    if not c: 
+        return {"status": "error", "message": f"Ошибка создания клиента: {AUTH_ERROR}"}
     try:
         today = datetime.date.today().strftime("%Y-%m-%d")
         lessons = c.get_timetable(today, today)
@@ -94,7 +99,6 @@ def get_homework():
     except Exception as e:
         return {"status": "error", "message": f"Ошибка ДЗ: {str(e)}"}
 
-# --- ИНТЕРФЕЙС (без изменений) ---
 @app.get("/", response_class=HTMLResponse)
 def index():
     return """
@@ -184,5 +188,6 @@ def index():
     </body>
     </html>
     """
+
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=7860)
